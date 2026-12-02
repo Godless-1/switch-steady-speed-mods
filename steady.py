@@ -4,7 +4,7 @@
   steady.py                 guided: check tools, pick games, check your game version, install, optionally verify
   steady.py doctor          what is installed on this computer and what each missing piece is needed for
   steady.py list            games, versions, state
-  steady.py check [FILE]    read the build id of your game's `main` (or an exefs folder) and say which mod fits
+  steady.py check [FILE]    read the build id of your own game dump (NSP, XCI, an exefs folder or the file `main`) and say which mod fits
   steady.py build [GAME..]  regenerate the patch files from source (needs the aarch64 assembler); --check fails if they differ
   steady.py install [GAME..] [--adb SERIAL] [--emu PACKAGE] [--dir PATH] [--experimental]
   steady.py uninstall [GAME..] (same target options)
@@ -12,9 +12,11 @@
                             Android + root + native-code CPU mode: reads the game's own counters while you play
   steady.py package         dist/<game>-SteadySpeed.zip, ready to unpack into an emulator's `load` folder
 
-Anything the tool needs and cannot find (your game's `main` file, the emulator's folder) it asks for.
+Anything the tool needs and cannot find (your game file, the emulator's folder) it asks for. To open a game package it also
+asks for two things only you can supply: the `nstool` program and your own keys file. The tool never searches for a keys
+file, never reads or prints its contents (the path is only handed to nstool), and ships no keys and no game data.
 Answers are remembered in ~/.config/steady-speed-mods/config.json (paths only). Standard library only."""
-import argparse, json, os, re, shutil, subprocess, sys, time, zipfile
+import argparse, json, os, re, shutil, subprocess, sys, tempfile, time, zipfile
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 CFG = os.path.join(os.environ.get('XDG_CONFIG_HOME', os.path.expanduser('~/.config')), 'steady-speed-mods', 'config.json')
@@ -96,6 +98,7 @@ def cmd_doctor(_=None):
     rows = [('python %d.%d' % sys.version_info[:2], True, 'everything'),
             ('aarch64-linux-gnu-as/ld/objcopy', have_as(), 'only to rebuild patches from source (prebuilt ones are in the repo); package: binutils-aarch64-linux-gnu'),
             ('adb', bool(shutil.which('adb')), 'install to / verify on an Android device; package: android-tools'),
+            ('nstool', bool(shutil.which('nstool') or cfg_load().get('nstool')), 'optional: only to read the build id out of a game package (you are asked for its path)'),
             ('git', bool(shutil.which('git')), 'only for `build --check`')]
     for name, ok, why in rows: say(f"  {'ok     ' if ok else 'MISSING'}  {name:34s} {why}")
     return 0
@@ -109,14 +112,44 @@ def cmd_list(_=None):
 def nso_build_id(path):
     d = open(path, 'rb').read(0x60)
     return d[0x40:0x54].hex().upper() if d[:4] == b'NSO0' else None      # 20 bytes; shorter ids are zero-padded
+def extract_main(src, nstool, keys, out):
+    """Program content = largest .nca in the package; its partition 0 is the exefs. Returns the path of `main` or None."""
+    tree = run([nstool, '-k', keys, '--fstree', src]).stdout
+    files = [l.strip() for l in tree.splitlines() if re.search(r'\.(nca|tik)$', l.strip())]
+    ncas = [f for f in files if f.endswith('.nca') and 'cnmt' not in f]; tik = next((f for f in files if f.endswith('.tik')), None)
+    prefixes = ['/secure/', '/'] if src.lower().endswith('.xci') else ['/', '/secure/']
+    best, size = None, 0
+    for f in ncas:
+        for pre in prefixes:
+            t = os.path.join(out, 'tmp.nca'); run([nstool, '-k', keys, '-x', pre + f, t, src])
+            if os.path.exists(t):
+                n = os.path.getsize(t)
+                if n > size: size = n; best = os.path.join(out, 'prog.nca'); os.replace(t, best)
+                else: os.remove(t)
+                break
+    if not best: return None
+    extra = []
+    if tik:
+        t = os.path.join(out, 't.tik'); run([nstool, '-k', keys, '-x', '/' + tik, t, src])
+        if os.path.exists(t): extra = ['--tik', t]
+    run([nstool, '-k', keys] + extra + ['--part0', os.path.join(out, 'exefs'), best])
+    m = os.path.join(out, 'exefs', 'main'); return m if os.path.exists(m) else None
 def cmd_check(a):
-    src = a.file or ask_path('game_main', "Path to your game's `main` file or the exefs folder that holds it (from your own dump of the game, with its update applied)")
+    src = a.file or ask_path('game_file', 'Path to your own dump of the game: the update package if you have one, else the base NSP/XCI, an exefs folder, or the file `main`')
     if not src: say('no file given; skipping the version check (a patch does nothing on a game version it is not made for)'); return 0
-    src = os.path.expanduser(src)
+    src = os.path.expanduser(src); bid = None
     if os.path.isdir(src): src = os.path.join(src, 'main')
     if not os.path.isfile(src): say('  not found:', src); return 1
-    bid = nso_build_id(src)
-    if not bid: say('  this is not a `main` program file (it does not start with NSO0).'); return 1
+    if open(src, 'rb').read(4) == b'NSO0': bid = nso_build_id(src)
+    else:           # a package: needs nstool and the user's own keys file, both supplied by the user
+        c = cfg_load(); nstool = (c.get('nstool') if c.get('nstool') and os.path.exists(c['nstool']) else None) or shutil.which('nstool') \
+            or ask_path('nstool', 'Opening a package needs the nstool program. Path to nstool')
+        if not nstool: say('  no nstool: give the extracted `main` file or exefs folder instead.'); return 1
+        keys = ask_path('keys', 'Path to your own keys file, dumped from your own console (only its path is used; it is handed to nstool)')
+        if not keys: say('  no keys file given: give the extracted `main` file or exefs folder instead.'); return 1
+        with tempfile.TemporaryDirectory(prefix='steady-') as tmp:
+            m = extract_main(src, nstool, keys, tmp); bid = nso_build_id(m) if m else None
+        if not bid: say('  could not read `main` from this file (keys do not fit, a compressed package, or not a game package).'); return 1
     say('  build id:', bid)
     hit = [k for k, g in GAMES.items() if bid == g['bid'].ljust(40, '0')]
     if hit: g = GAMES[hit[0]]; say(f"  matches: {g['name']} {g['ver']} -> mod `{hit[0]}` ({g['state']})")

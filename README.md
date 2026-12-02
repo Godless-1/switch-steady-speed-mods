@@ -29,8 +29,9 @@ One command does everything and asks for whatever it cannot find:
 python3 steady.py
 ```
 
-It checks the tools on your computer, lists the games, optionally reads the build id from your game's exefs
-`main` file to confirm the mod fits, finds emulators on this computer and on Android devices connected over adb, installs the mods, and
+It checks the tools on your computer, lists the games, optionally reads the build id from your own dump of
+the game to confirm the mod fits (an extracted `main` file, or a package, for which it asks you for the `nstool`
+program and your own keys file; it never searches for keys and ships none), finds emulators on this computer and on Android devices connected over adb, installs the mods, and
 can then measure the game's speed on an Android device (this step needs root access to read the emulator's memory). Answers (paths only) are remembered.
 
 Single steps: `steady.py doctor | list | check [file] | build [--check] | install | uninstall | verify <game> [--slow] | package`.
