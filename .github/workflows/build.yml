@@ -1,0 +1,30 @@
+name: build
+# Every push: regenerate the patch files from source and fail if they differ from the committed ones; attach the zips.
+# A tag like v1.0: also publish the zips as a release.
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the aarch64 assembler
+        run: sudo apt-get update -q && sudo apt-get install -y -q binutils-aarch64-linux-gnu
+      - name: Rebuild patches and compare with the committed files
+        run: python3 steady.py build --check
+      - name: Package
+        run: python3 steady.py package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: steady-speed-mods
+          path: dist/*.zip
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/*.zip --title "$GITHUB_REF_NAME" --generate-notes
