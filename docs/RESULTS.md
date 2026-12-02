@@ -74,6 +74,11 @@ read a turn time (best match 6.8 s for what is probably two turns).
 Alternatives that were worse: the game's own dynamic mode forced on (`SteadySpeedCoarse`: 4.6-10.8 % too fast in normal play); an
 exact version using the game's own frame timer (0.80 slowed on Lichii, because that timer under-reports).
 
+5-minute runs with the patch: Lichii 28.3 fps average, no audio dropouts, no crash. Eden: one run of three crashed after
+197 s and two finished (29.0 fps, no dropouts); two unpatched Eden runs gave one clean run and one crash with the same
+signature (SIGSEGV in the emulator's graphics service thread, 298 s in). The crash is therefore an emulator fault that
+also happens without the patch; an open Eden report describes the same kind of crash.
+
 ## 3. Pokemon Legends: Arceus 1.1.1: patch holds walking speed under slowdown
 
 Mod: `01001F5010DFA000/SteadySpeed`.
@@ -98,6 +103,8 @@ Mod: `01001F5010DFA000/SteadySpeed`.
   fps); the patch does not change that. Some other things may also be per frame (38 more places build 1/30 s in code).
 - A dynamic frame-time patch that keeps its variables inside the code section freezes in native-code CPU mode, where code
   is read-only. This patch keeps them in unused writable memory.
+
+5-minute runs with the patch: Lichii 30.1 fps average, Eden 29.3 fps average, no audio dropouts, no crash.
 
 ## 4. Pokemon Let's Go, Pikachu! 1.0.2: no proven effect
 

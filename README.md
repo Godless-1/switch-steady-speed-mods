@@ -13,7 +13,7 @@ game version. No game code or data is included here, only the bytes the patch ad
 |---|---|---|---|
 | Super Smash Bros. Ultimate | 13.0.5 (`21450C64...`) | `01006A800016E000/SteadySpeed` | Verified on both emulators |
 | Pokemon Legends Z-A | 2.0.2 (`B1F12FD9...`) | `0100F43008C44000/SteadySpeed` | Verified on both emulators |
-| Pokemon Legends: Arceus | 1.1.1 (`AEE8F150...`) | `01001F5010DFA000/SteadySpeed` | Experimental: holds walking speed under slowdown in tests; see results |
+| Pokemon Legends: Arceus | 1.1.1 (`AEE8F150...`) | `01001F5010DFA000/SteadySpeed` | Verified on both emulators for movement; camera turning stays per frame (see results) |
 | Pokemon Let's Go, Pikachu! | 1.0.2 (`C208DB6A...`) | `010003F003A34000/SteadySpeed` | Experimental: no measurable effect so far |
 
 Folders named `Measure`, `SteadySpeedCoarse`, `SteadySpeedOff-measure-only` and `Test2x-not-for-play` are test

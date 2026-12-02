@@ -35,7 +35,7 @@ GAMES = {
                sig=(0, '00000001', '03164048'),
                probe=dict(kind='ticks', frames=0x617A900, time=0x617A908)),
     'arceus': dict(tid='01001F5010DFA000', name='Pokemon Legends: Arceus', ver='1.1.1',
-                   bid='AEE8F150DDA1B5A838806E1A5EA6827AD9F3C51E', state='experimental',
+                   bid='AEE8F150DDA1B5A838806E1A5EA6827AD9F3C51E', state='verified',
                    pch='steady-speed-1.1.1.pchtxt', build=['tools/gfspeed.py', 'arceus'],
                    sig=(8, '30444f4d', '042706e0'),
                    probe=dict(kind='ticks', frames=0x428D840, time=0x428D848)),
@@ -45,7 +45,7 @@ GAMES = {
                    sig=(8, '30444f4d', '015f8f50'),
                    probe=dict(kind='ticks', frames=0x160C840, time=0x160C848)),
 }
-EMU_RE = re.compile(r'(yuzu|eden|lichii)', re.I)
+EMU_RE = re.compile(r'(?:^|[._])(yuzu|eden|lichii)(?:[._]|$)', re.I)     # a whole name part, not a substring
 DESKTOP_DIRS = ['~/.local/share/%s/load', '~/.var/app/%s/data/load', '~/AppData/Roaming/%s/load', '~/Library/Application Support/%s/load']
 DESKTOP_NAMES = ['eden', 'yuzu']
 
@@ -76,7 +76,9 @@ def ask_path(key, question, must_exist=True, candidates=()):
         if os.path.exists(a) or not must_exist:
             c[key] = a; cfg_save(c); return a
         say('  not found:', a)
-def run(cmd, **kw): return subprocess.run(cmd, capture_output=True, text=True, **kw)
+def run(cmd, **kw):
+    try: return subprocess.run(cmd, capture_output=True, text=True, timeout=kw.pop('timeout', 300), **kw)
+    except subprocess.TimeoutExpired: return subprocess.CompletedProcess(cmd, 124, '', 'timed out')
 def pick_games(names, allow_experimental):
     if names:
         bad = [n for n in names if n not in GAMES]
@@ -219,6 +221,8 @@ def pick_targets(a):
 def android_put(serial, pkg, tid, src_file, remove=False):
     dest = f"/storage/emulated/0/Android/data/{pkg}/files/load/{tid}/SteadySpeed"
     tmp = '/data/local/tmp/steady-speed-mods'
+    if not remove and 'yes' not in sh(serial, f"[ -d /storage/emulated/0/Android/data/{pkg}/files ] && echo yes").stdout + sh(serial, f"[ -d /storage/emulated/0/Android/data/{pkg}/files ] && echo yes", root=True).stdout:
+        return False, 'this app has no data folder on the device: start it once, or check the package name'
     if not remove:
         sh(serial, f"rm -rf {tmp}; mkdir -p {tmp}"); r = adb(serial, 'push', src_file, tmp + '/')
         if r.returncode: return False, r.stderr.strip()[-200:]
@@ -273,8 +277,12 @@ def cmd_verify(a):
         if not f or len(v) < 2: return None
         return now, f[0], (v[0] / pr['per_second'] if pr['kind'] == 'steps' else (v[0] | v[1] << 32) / TICKS)
     slow = None
-    if a.slow:      # freeze the emulator 30 ms out of every 60 ms so that it really cannot keep up
-        sh(serial, f"(while :; do kill -STOP {pid}; usleep 30000; kill -CONT {pid}; usleep 30000; done) >/dev/null 2>&1 & echo $! > /data/local/tmp/steady-slow.pid", root=True); slow = True
+    if a.slow:      # freeze the emulator 30 ms out of every 60 ms so that it really cannot keep up; the loop ends by itself
+        loop = (f"E=$(( $(date +%s) + {a.seconds + 60} )); while [ $(date +%s) -lt $E ] && [ ! -e /data/local/tmp/steady-slow.stop ]; do "
+                f"kill -STOP {pid}; usleep 30000; kill -CONT {pid}; usleep 30000; done; kill -CONT {pid}; rm -f /data/local/tmp/steady-slow.stop /data/local/tmp/steady-slow.sh\n")
+        with tempfile.NamedTemporaryFile('w', suffix='.sh', delete=False) as f: f.write(loop)
+        adb(serial, 'push', f.name, '/data/local/tmp/steady-slow.sh'); os.unlink(f.name)
+        sh(serial, "rm -f /data/local/tmp/steady-slow.stop; nohup sh /data/local/tmp/steady-slow.sh </dev/null >/dev/null 2>&1 &", root=True); slow = True
     try:
         rows = []; n = max(2, a.seconds // 10 + 1)
         for i in range(n):
@@ -282,7 +290,7 @@ def cmd_verify(a):
             if s: rows.append(s); say(f"  sample {i + 1}/{n}")
             if i < n - 1: time.sleep(10)
     finally:
-        if slow: sh(serial, f"kill $(cat /data/local/tmp/steady-slow.pid); kill -CONT {pid}; rm -f /data/local/tmp/steady-slow.pid", root=True)
+        if slow: sh(serial, f"touch /data/local/tmp/steady-slow.stop; sleep 1; kill -CONT {pid}", root=True)
     if len(rows) < 2 or rows[-1][1] == rows[0][1]:
         say('no counter movement: is the SteadySpeed patch installed and the game in gameplay? (Smash counts without the patch too.)'); return 1
     dt = rows[-1][0] - rows[0][0]; fps = ((rows[-1][1] - rows[0][1]) & 0xFFFFFFFF) / dt; speed = (rows[-1][2] - rows[0][2]) / dt
